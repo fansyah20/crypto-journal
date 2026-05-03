@@ -1,0 +1,264 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  free
+  member
+  admin
+}
+
+enum SubscriptionStatus {
+  trial
+  active
+  expired
+  cancelled
+}
+
+enum BillingCycle {
+  monthly
+  yearly
+}
+
+enum PaymentStatus {
+  pending
+  paid
+  failed
+  refunded
+  expired
+}
+
+enum TradeType {
+  long
+  short
+}
+
+enum TradeStatus {
+  open
+  closed
+  cancelled
+}
+
+enum JournalVisibility {
+  private
+  public
+  members_only
+}
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  username      String    @unique
+  passwordHash  String    @map("password_hash")
+  avatarUrl     String?   @map("avatar_url")
+  role          UserRole  @default(free)
+  isVerified    Boolean   @default(false) @map("is_verified")
+  verifyToken   String?   @map("verify_token")
+  resetToken    String?   @map("reset_token")
+  resetTokenExp DateTime? @map("reset_token_exp")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  subscriptions UserSubscription[]
+  payments      Payment[]
+  journals      Journal[]
+  comments      JournalComment[]
+  likes         JournalLike[]
+  watchlists    Watchlist[]
+  notifications Notification[]
+  refreshTokens RefreshToken[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  token     String   @unique @db.VarChar(512)
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("refresh_tokens")
+}
+
+model MembershipPlan {
+  id           String   @id @default(uuid())
+  name         String
+  slug         String   @unique
+  description  String?  @db.Text
+  priceMonthly Decimal  @map("price_monthly") @db.Decimal(12, 2)
+  priceYearly  Decimal  @map("price_yearly") @db.Decimal(12, 2)
+  features     Json
+  isActive     Boolean  @default(true) @map("is_active")
+  sortOrder    Int      @default(0) @map("sort_order")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  subscriptions UserSubscription[]
+
+  @@map("membership_plans")
+}
+
+model UserSubscription {
+  id           String             @id @default(uuid())
+  userId       String             @map("user_id")
+  planId       String             @map("plan_id")
+  status       SubscriptionStatus @default(trial)
+  billingCycle BillingCycle       @map("billing_cycle")
+  startDate    DateTime           @map("start_date")
+  endDate      DateTime           @map("end_date")
+  trialEndsAt  DateTime?          @map("trial_ends_at")
+  cancelledAt  DateTime?          @map("cancelled_at")
+  autoRenew    Boolean            @default(true) @map("auto_renew")
+  createdAt    DateTime           @default(now()) @map("created_at")
+
+  user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan     MembershipPlan @relation(fields: [planId], references: [id])
+  payments Payment[]
+
+  @@map("user_subscriptions")
+}
+
+model Payment {
+  id               String        @id @default(uuid())
+  userId           String        @map("user_id")
+  subscriptionId   String?       @map("subscription_id")
+  invoiceNumber    String        @unique @map("invoice_number")
+  amount           Decimal       @db.Decimal(12, 2)
+  currency         String        @default("IDR")
+  status           PaymentStatus @default(pending)
+  paymentMethod    String?       @map("payment_method")
+  xenditInvoiceId  String?       @map("xendit_invoice_id")
+  xenditPaymentUrl String?       @map("xendit_payment_url") @db.VarChar(1000)
+  xenditResponse   Json?         @map("xendit_response")
+  paidAt           DateTime?     @map("paid_at")
+  expiredAt        DateTime?     @map("expired_at")
+  createdAt        DateTime      @default(now()) @map("created_at")
+
+  user         User              @relation(fields: [userId], references: [id])
+  subscription UserSubscription? @relation(fields: [subscriptionId], references: [id])
+
+  @@map("payments")
+}
+
+model Journal {
+  id          String            @id @default(uuid())
+  userId      String            @map("user_id")
+  title       String
+  content     String            @db.LongText
+  visibility  JournalVisibility @default(private)
+  isPinned    Boolean           @default(false) @map("is_pinned")
+  tags        Json              @default("[]")
+  viewCount   Int               @default(0) @map("view_count")
+  publishedAt DateTime?         @map("published_at")
+  createdAt   DateTime          @default(now()) @map("created_at")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+
+  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  trades   JournalTrade[]
+  comments JournalComment[]
+  likes    JournalLike[]
+
+  @@map("journals")
+}
+
+model JournalTrade {
+  id         String      @id @default(uuid())
+  journalId  String      @map("journal_id")
+  coinSymbol String      @map("coin_symbol")
+  coinName   String      @map("coin_name")
+  tradeType  TradeType   @map("trade_type")
+  entryPrice Decimal     @map("entry_price") @db.Decimal(20, 8)
+  exitPrice  Decimal?    @map("exit_price") @db.Decimal(20, 8)
+  quantity   Decimal     @db.Decimal(20, 8)
+  pnlAmount  Decimal?    @map("pnl_amount") @db.Decimal(20, 8)
+  pnlPercent Decimal?    @map("pnl_percent") @db.Decimal(10, 4)
+  status     TradeStatus @default(open)
+  exchange   String?
+  tradeDate  DateTime    @map("trade_date")
+  createdAt  DateTime    @default(now()) @map("created_at")
+
+  journal Journal @relation(fields: [journalId], references: [id], onDelete: Cascade)
+
+  @@map("journal_trades")
+}
+
+model JournalComment {
+  id        String   @id @default(uuid())
+  journalId String   @map("journal_id")
+  userId    String   @map("user_id")
+  parentId  String?  @map("parent_id")
+  content   String   @db.Text
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  journal Journal          @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  user    User             @relation(fields: [userId], references: [id])
+  parent  JournalComment?  @relation("CommentReplies", fields: [parentId], references: [id])
+  replies JournalComment[] @relation("CommentReplies")
+
+  @@map("journal_comments")
+}
+
+model JournalLike {
+  id        String   @id @default(uuid())
+  journalId String   @map("journal_id")
+  userId    String   @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  journal Journal @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@unique([journalId, userId])
+  @@map("journal_likes")
+}
+
+model Watchlist {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  name      String
+  isDefault Boolean  @default(false) @map("is_default")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user  User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items WatchlistItem[]
+
+  @@map("watchlists")
+}
+
+model WatchlistItem {
+  id             String   @id @default(uuid())
+  watchlistId    String   @map("watchlist_id")
+  coinSymbol     String   @map("coin_symbol")
+  coinName       String   @map("coin_name")
+  alertPriceHigh Decimal? @map("alert_price_high") @db.Decimal(20, 8)
+  alertPriceLow  Decimal? @map("alert_price_low") @db.Decimal(20, 8)
+  sortOrder      Int      @default(0) @map("sort_order")
+  addedAt        DateTime @default(now()) @map("added_at")
+
+  watchlist Watchlist @relation(fields: [watchlistId], references: [id], onDelete: Cascade)
+
+  @@map("watchlist_items")
+}
+
+model Notification {
+  id        String    @id @default(uuid())
+  userId    String    @map("user_id")
+  type      String
+  title     String
+  message   String    @db.Text
+  data      Json?
+  isRead    Boolean   @default(false) @map("is_read")
+  readAt    DateTime? @map("read_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notifications")
+}
